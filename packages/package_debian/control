@@ -1,0 +1,10 @@
+Source: mod-routing-dhcp
+Section: devel
+Priority: optional
+Maintainer: Softathome <support.opensource@softathome.com>
+
+Package: mod-routing-dhcp
+Architecture: amd64
+Depends: ${shlibs:Depends}
+Description: Ambiorix module to manage routing options from DHCP client
+ 
