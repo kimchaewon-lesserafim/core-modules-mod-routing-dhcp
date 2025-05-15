@@ -1,0 +1,7 @@
+import "modules/mod-routing-dhcp.so" as "mod-routing-dhcp";
+
+requires "DHCPv4Client.Client.";
+
+%define {
+    entry-point mod-routing-dhcp.mod_routing_dhcp_main;
+}

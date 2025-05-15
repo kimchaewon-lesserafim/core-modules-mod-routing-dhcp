@@ -1,0 +1,12 @@
+%populate {
+    object DHCPv4Client {
+        object Client {
+            instance add('dummy-1') {
+                parameter 'Enable' = true;
+                parameter 'Interface' = "Device.IP.Interface.2.";
+                parameter 'IPAddress' = "192.168.1.1";
+                parameter 'Status' = "Enabled";
+            }
+        }
+    }
+}

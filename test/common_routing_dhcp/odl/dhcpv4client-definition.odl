@@ -1,0 +1,353 @@
+%define {
+    /**
+     * The Dynamic Host Configuration Protocol (DHCP) IPv4 object [RFC2131].
+     * This entire object applies to IPv4 only. It contains the Client, Server, and Relay objects.
+     * @version V1.0
+     */
+    %persistent object DHCPv4Client {
+        /**
+          update is generic function to facilitate calling a function of the specified module.
+          @param mod_name Module name
+          @param fnc name of function to call
+          @param data specific to the calling function
+          @error error_invalid_function : invalid function name
+          @error error_invalid_module : invalid module
+          @error error_invalid_parameter : data error
+          @error != 0 : error return value of function
+          @version V1.0
+         */
+        %protected void update(%in %strict string mod_name, %in string fnc, %strict htable data);
+
+        /**
+        * Only modules that are added to this comma seperated list can be configured
+        * in the Controller parameter under the Client.
+        * The name used should be the name of the so file without the extension.
+        *
+        * @version 1.0
+        */
+        %protected %read-only csv_string ClientSupportedControllers = "mod-uci-access,mod-udhcpc-access,mod-dhcpv4c";
+
+        /**
+         * This object contains DHCP client settings for an associated IP Interface indicated by Interface.
+         *
+         * For enabled table entries, if Interface is not a valid reference then the table entry is inoperable and
+         * the CPE MUST set Status to Error_Misconfigured.
+         *
+         * Note: The Client table includes a unique key parameter that is a strong reference.
+         * If a strongly referenced object is deleted, the CPE will set the referencing parameter to an empty string.
+         * However, doing so under these circumstances might cause the updated Client row to then violate the table's unique key constraint;
+         * if this occurs, the CPE MUST set Status to Error_Misconfigured and disable the offending Client row.
+         * @version V1.0
+         */
+
+        %persistent object Client[] {
+            /**
+            * Configures the module that should be used to apply this bridges configuration
+            * can only be one of the supported controllers configured in DHCPv4.ClientSupportedControllers
+            *
+            * @version 1.0
+            */
+            %persistent %protected string Controller = "mod-uci-access" {
+                on action validate call check_is_empty_or_in "DHCPv4Client.ClientSupportedControllers";
+            }
+
+            /**
+             * The number of entries in the Client table.
+             * @version V1.0
+             */
+            counted with ClientNumberOfEntries;
+
+            // Minimum number of instances of object Client is 1
+            on action del-inst call object_delete;
+            on action destroy call client_object_delete;
+
+            /**
+             * Used to store configuration to the correct UCI section
+             * config interface 'IfName' in /etc/config/network
+             * Read using NetModel
+             * @version V1.0
+             */
+            %protected string IfName = "";
+
+            /**
+             * A DHCP client is never started before its lower layers are up. Whether and
+             * when the DHCP client should be shut down again when one of the lower layers
+             * go down can be configured by this parameter. If it is set to zero, which is
+             * the default, the DHCP client is shut down immediately after a lower layer
+             * went down. A positive value indicates a timeout in milliseconds:
+             * the DHCP client will only be shut down if a lower layer remains down for at
+             * least ResetOnPhysDownTimeout milliseconds. A negative value indicates that
+             * the DHCP client should never be shut down based on lower layer states.
+             * In any case, when the lower layers are up again, the DHCP client is always
+             * restarted if it was down.
+             * @version V1.0
+             */
+            %protected %persistent int32 ResetOnPhysDownTimeout = 1000;
+
+            /**
+             * If SentOption.{i}.Tag == 61 (option clientid) is specified, the Value of this
+             * instance is automatically updated at startup of the plugin with:
+             * - "01aabbccddeeff" if IncludeClientId == "MACAddress"
+             *    (where aabbccddeeff is the MACAddress of this Client instance)
+             * @version V1.0
+             */
+            %protected %persistent string IncludeClientId {
+                default "MACAddress";
+                on action validate call check_enum
+                    [ "", "MACAddress" ];
+            }
+
+            /**
+             * Enables or disables the DHCP Client entry.
+             * @version V1.0
+             */
+            %persistent bool Enable = false;
+
+            /**
+             * A non-volatile unique key used to reference this instance.
+             * Alias provides a mechanism for a Controller to label this instance for future reference.
+             * @version V1.0
+             */
+            %unique %key string Alias;
+
+            /**
+             * The value MUST be the Path Name of a row in the IP.Interface table.
+             * If the referenced object is deleted, the parameter value MUST be set to an empty string.
+             * The IP Interface associated with the Client entry.
+             * @version V1.0
+             */
+            %persistent string Interface = "";
+
+            /**
+             * The status of this table entry. Enumeration of:
+             *  - Disabled
+             *  - Enabled
+             *  - Error_Misconfigured
+             *
+             * The Error_Misconfigured value indicates that a necessary configuration value is undefined or invalid.
+             * The Error value MAY be used by the CPE to indicate a locally defined error condition.
+             * @version V1.0
+             */
+            %read-only string Status = "Disabled" {
+                default "Disabled";
+                on action validate call check_enum
+                    [ "Disabled", "Enabled", "Error_Misconfigured" ];
+            }
+
+            /**
+             * The DHCP Client status as defined in [RFC2131]. Enumeration of:
+             *  - Init
+             *  - Selecting
+             *  - Requesting
+             *  - Rebinding
+             *  - Bound
+             *  - Renewing
+             *
+             * Note: This value is only relevant when the DHCP Client is operationally enabled (i.e. when Status is Enabled).
+             * @version V1.0
+             */
+            %read-only string DHCPStatus {
+                default "Init";
+                on action validate call check_enum
+                    [ "Init", "Selecting", "Requesting", "Rebinding", "Bound", "Renewing" ];
+            }
+
+            /**
+             * IPv4 Address option received from the DHCP Server. An empty string when Status is not equal to Bound.
+             * @version V1.0
+             */
+            %read-only string IPAddress {
+                default "";
+                on action validate call is_valid_ipv4;
+            }
+
+            /**
+             * Subnet mask option received from the DHCP Server. An empty string when Status is not equal to Bound.
+             * Value is information received via DHCP Option 1.
+             * @version V1.0
+             */
+            %read-only string SubnetMask {
+                default "";
+                on action validate call is_valid_ipv4;
+            }
+
+            /**
+             * Comma-separated list (maximum list length 256) of IPv4Addresses.
+             * Items represent IP Router IPv4 Address(es) received from the DHCP server.
+             * An empty string when Status is not equal to Bound.
+             * Value is information received via DHCP Options 3, 33 or 121.
+             * @version V1.0
+             */
+            %read-only string IPRouters {
+                default "";
+                on action validate call check_maximum_length 256;
+            }
+
+            /**
+             * Comma-separated list (maximum list length 256) of IPv4Addresses.
+             * Items represent DNS Server IPv4 Address(es) received from the DHCP server.
+             * An empty string when Status is not equal to Bound.
+             * Value is information received via DHCP Option 6.
+             * @version V1.0
+             */
+            %read-only string DNSServers  {
+                default "";
+                on action validate call check_maximum_length 256;
+            }
+
+            /**
+             * DHCP lease time remaining in seconds. A value of -1 indicates an infinite lease.
+             * @version V1.0
+             */
+            %volatile %read-only int32 LeaseTimeRemaining = 0;
+
+            /**
+             * The IPv4 address of the current DHCP server.
+             * @version V1.0
+             */
+            %read-only string DHCPServer {
+                default "";
+                on action validate call is_valid_ipv4;
+            }
+
+            /**
+             * If false, the DHCP Client retrieved IP address information is configured on the referenced Interface object.
+             * If true, the DHCP Client retrieved information is propagated to the parameters in the referenced
+             * PassthroughDHCPPool object, replacing any existing configuration
+             * (including MinAddress, MaxAddress, SubnetMask, IPRouters, and DNSServers).
+             * @version V1.0
+             */
+            %persistent bool PassthroughEnable = false;
+
+            /**
+             * The value MUST be the Path Name of a row in the Server.Pool table. If the referenced object is deleted,
+             * the parameter value MUST be set to an empty string. When PassthroughDHCPPool is set to an empty string,
+             * PassthroughEnable MUST be set to false (i.e. passthrough can not be enabled without a pool reference specified).
+             * @version V1.0
+             */
+            %persistent string PassthroughDHCPPool = "";
+
+            /**
+             * The DHCP client will renew its DHCP lease.
+             * @version V1.0
+             */
+            uint32 Renew();
+
+            /**
+             * Each instance of this object represents a DHCP option that MUST, if enabled,
+             * be sent in DHCP client requests. All sent DHCP options MUST be listed.
+             * At most one entry in this table can exist with a given value for Alias, or with a given value for Tag.
+             * On creation of a new table entry, the Agent MUST choose initial values for Alias and Tag
+             * such that the new entry does not conflict with any existing entries.
+             * The non-functional key parameter Alias is immutable and therefore MUST NOT change once it's been assigned.
+             * @version V1.0
+             */
+            %persistent object SentOption[] {
+                /**
+                * The number of entries in the SentOption table.
+                * @version V1.0
+                */
+                counted with SentOptionNumberOfEntries;
+
+                /**
+                 * Enables or disables this SentOption table entry.
+                 * @version V1.0
+                 */
+                %persistent bool Enable = false;
+
+                /**
+                * A non-volatile unique key used to reference this instance.
+                * Alias provides a mechanism for a Controller to label this instance for future reference.
+                * @version V1.0
+                */
+                %unique %key string Alias;
+
+                /**
+                 * Option tag as defined in [RFC2132].
+                 * @version V1.0
+                 */
+                %persistent uint8 Tag {
+                    default 1;
+                    on action validate call check_range { min = 1, max = 254 };
+                }
+
+                /**
+                 * A hexbinary encoded option value.
+                 * @version V1.0
+                 */
+                %persistent string Value {
+                    default "";
+                    on action validate call matches_regexp "^[0-9a-fA-F]*$";
+                    on action validate call check_maximum_length 510;
+                }
+            }
+
+            /**
+             * Each instance of this object represents a DHCP option that MUST, if enabled,
+             * be requested in DHCP client requests. All requested DHCP options MUST be listed.
+             * At most one entry in this table can exist with a given value for Alias, or with a given value for Tag.
+             * On creation of a new table entry, the Agent MUST choose initial values for Alias and Tag
+             * such that the new entry does not conflict with any existing entries.
+             * The non-functional key parameter Alias is immutable and therefore MUST NOT change once it's been assigned.
+             * @version V1.0
+             */
+            %persistent object ReqOption[] {
+                /**
+                * The number of entries in the ReqOption table.
+                * @version V1.0
+                */
+                counted with ReqOptionNumberOfEntries;
+
+                on action add-inst call add_ordered_instance;
+                on action destroy call remove_ordered_instance;
+
+                /**
+                * Enables or disables this ReqOption table entry.
+                * @version V1.0
+                */
+                %persistent bool Enable = false;
+
+                /**
+                * Position of the option in the DHCP client request. A value of 1 indicates the first entry.
+                * When this value is modified, if the value matches that of an existing entry,
+                * the Order value for the existing entry and all lower Order entries is incremented
+                * to ensure uniqueness of this value. A deletion causes Order values to be compacted.
+                * When a value is changed, incrementing occurs before compaction.
+                * The value of Order on creation of a ReqOption table entry MUST be one greater than the largest current value.
+                * @version V1.0
+                */
+                %persistent uint32 Order {
+                    on action validate call check_order_range;
+                }
+
+                /**
+                * A non-volatile unique key used to reference this instance.
+                * Alias provides a mechanism for a Controller to label this instance for future reference.
+                * @version V1.0
+                */
+                %unique %key string Alias;
+
+                /**
+                * Option tag as defined in [RFC2132].
+                * @version V1.0
+                */
+                %persistent uint8 Tag {
+                    default 1;
+                    on action validate call check_range { min = 1, max = 254 };
+                }
+
+                /**
+                * A hexbinary encoded, most recently received DHCP option value.
+                * If no option value has been received, then the value MUST represent an empty string.
+                * Received DHCP option values MAY, but need not, persist across CPE reboots.
+                * @version V1.0
+                */
+                %persistent string Value {
+                    default "";
+                    on action validate call matches_regexp "^[0-9a-fA-F]*$";
+                    on action validate call check_maximum_length 510;
+                }
+            }
+        }
+    }
+}

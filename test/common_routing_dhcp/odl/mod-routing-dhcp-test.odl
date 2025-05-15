@@ -1,0 +1,5 @@
+import "../../modules_under_test/target_module.so" as "target_module";
+
+%define {
+    entry-point target_module.mod_routing_dhcp_main;
+}

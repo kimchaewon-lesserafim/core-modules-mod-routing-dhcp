@@ -1,0 +1,4 @@
+output/*
+*.swp
+test/*/run_test
+openwrt/*
