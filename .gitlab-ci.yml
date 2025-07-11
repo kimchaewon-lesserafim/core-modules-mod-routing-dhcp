@@ -1,4 +1,6 @@
 variables:
+  PC_XC_WRT_DEFAULT: "on"
+  PC_UNIT_TESTS: "on"
   PC_DOC_CHECK: "off"
 
 include:
