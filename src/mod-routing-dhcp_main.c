@@ -2,7 +2,7 @@
 **
 ** SPDX-License-Identifier: BSD-2-Clause-Patent
 **
-** SPDX-FileCopyrightText: Copyright (c) 2023 SoftAtHome
+** SPDX-FileCopyrightText: Copyright (c) 2025 SoftAtHome
 **
 ** Redistribution and use in source and binary forms, with or
 ** without modification, are permitted provided that the following
@@ -66,6 +66,7 @@
 #define ME "mod-routing-dhcp"
 #define PREFIX "cpe-dhcp-"
 #define ALIAS_SIZE 43
+#define TIMEOUT 10
 
 static mod_routing_dhcp_t routing_dhcp;
 
@@ -167,6 +168,9 @@ static void routing_creat_entry(routing_dhcp_entry_t* dhcp_entry, const char* de
 
     snprintf(name, ALIAS_SIZE, PREFIX "%d-%d", hash(destination), hash(route));
 
+    entry->name = strdup(name);
+    when_null_trace(entry->name, clean, ERROR, "Failed to allocate entry name");
+
     amxd_trans_select_pathf(&trans, "Routing.Router.main.IPv4Forwarding.");
     amxd_trans_add_inst(&trans, 0, name);
 
@@ -177,24 +181,20 @@ static void routing_creat_entry(routing_dhcp_entry_t* dhcp_entry, const char* de
     amxd_trans_set_value(cstring_t, &trans, "Origin", "DHCPv4");
     when_failed_trace(amxd_trans_apply(&trans, routing_dhcp.dm), clean, ERROR, "Cannot add forward entry");
 
-    entry->name = strdup(name);
     entry->need_del = false;
     ret = amxc_htable_insert(dhcp_entry->routing_created_htable, entry->name, &entry->it);
     when_false_trace(ret == 0, exit, ERROR, "Unable to add entry %s", entry->name);
+
 exit:
     amxd_trans_clean(&trans);
     free(subnetmask);
     free(name);
     return;
+
 clean:
-    amxd_trans_clean(&trans);
     if(entry != NULL) {
         free(entry->name);
     }
-    free(entry);
-    free(subnetmask);
-    free(name);
-    return;
 }
 
 /**
@@ -322,7 +322,8 @@ static void creat_routing_dhcp_entry(const char* name, const char* interface, co
     ret = amxc_htable_insert(routing_dhcp.forward_htable, entry->name, &entry->it);
     when_false_trace(ret == 0, clean, ERROR, "Unable to add entry %s", name);
     amxc_string_setf(&exps, "notification == 'dm:object-changed' && path == '%s'", obj_path);
-    amxb_subscribe(ctx, obj_path, amxc_string_get(&exps, 0), mod_routing_possible_router_changed, NULL);
+    ret = amxb_subscribe(ctx, obj_path, amxc_string_get(&exps, 0), mod_routing_possible_router_changed, NULL);
+    when_null_trace(ret, clean, ERROR, "Failed to subscribe to object path: %s", obj_path);
 exit:
     amxc_string_clean(&exps);
     return;
@@ -404,12 +405,15 @@ void mod_routing_possible_router_changed(UNUSED const char* const event_name,
 
     amxc_string_setf(&str_path, "%sAlias", path);
 
-    when_failed_trace(amxb_get(ctx, amxc_string_get(&str_path, 0), 0, &ret, 10), exit, ERROR, "cannot get name of dhcpv4 client");
+    if(amxc_string_is_empty(&str_path)) {
+        SAH_TRACEZ_ERROR(ME, "str_path is empty");
+    }
+    when_failed_trace(amxb_get(ctx, amxc_string_get(&str_path, 0), 0, &ret, TIMEOUT), exit, ERROR, "cannot get name of dhcpv4 client");
 
     name = GETP_CHAR(&ret, "0.0.Alias");
     hit = amxc_htable_get(routing_dhcp.forward_htable, name);
 
-    when_null_trace(hit, exit, ERROR, "DHCPv4 client need to updat but not in htable");
+    when_null_trace(hit, exit, ERROR, "DHCPv4 client need to update but not in htable");
     update_routing_dhcp_entry(event_data, amxc_htable_it_get_data(hit, routing_dhcp_entry_t, it));
 exit:
     amxc_string_clean(&str_path);
@@ -451,12 +455,13 @@ exit:
 static void routing_dhcp_init(void) {
     amxb_bus_ctx_t* ctx = amxb_be_who_has("DHCPv4Client.Client.");
     amxc_var_t ret;
+    int rv = -1;
 
     amxc_var_init(&ret);
 
     when_null_trace(ctx, exit, ERROR, "No dhcpv4 client plugin found.");
 
-    when_failed_trace(amxb_get(ctx, "DHCPv4Client.Client.", 0, &ret, 10), exit, ERROR, "cannot get already present dhcpv4 clients");
+    when_failed_trace(amxb_get(ctx, "DHCPv4Client.Client.", 0, &ret, TIMEOUT), exit, ERROR, "cannot get already present dhcpv4 clients");
 
     when_null_trace(ctx, exit, ERROR, "No dhcpv4 client plugin found.");
 
@@ -473,8 +478,13 @@ static void routing_dhcp_init(void) {
         amxc_string_clean(&path);
     }
 
-    amxb_subscribe(ctx, "DHCPv4Client.Client.", "notification == 'dm:instance-added' && path == 'DHCPv4Client.Client.'", mod_routing_possible_router_added, NULL);
-    amxb_subscribe(ctx, "DHCPv4Client.Client.", "notification == 'dm:instance-removed' && path == 'DHCPv4Client.Client.'", mod_routing_possible_router_removed, NULL);
+    rv = amxb_subscribe(ctx, "DHCPv4Client.Client.", "notification == 'dm:instance-added' && path == 'DHCPv4Client.Client.'", mod_routing_possible_router_added, NULL);
+    when_failed_trace(rv, exit, ERROR, "Failed to subscribe to instance-added for DHCPv4Client.Client.");
+
+    rv = amxb_subscribe(ctx, "DHCPv4Client.Client.", "notification == 'dm:instance-removed' && path == 'DHCPv4Client.Client.'", mod_routing_possible_router_removed, NULL);
+    when_failed_trace(rv, exit, ERROR, "Failed to subscribe to instance-added for DHCPv4Client.Client.");
+
+
 exit:
     amxc_var_clean(&ret);
     return;
